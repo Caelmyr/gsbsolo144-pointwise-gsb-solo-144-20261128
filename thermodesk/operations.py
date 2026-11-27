@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import bridges, calorimetry, comparison, conditions, contours, emitter, mosaic, optical_quality, overlays, patterns, profiles, quality, radiometry, regions, render, stripes, temporal, uncertainty
+from . import bridges, calibration, calorimetry, comparison, conditions, contours, emitter, mosaic, optical_quality, overlays, patterns, profiles, quality, radiometry, regions, render, stripes, temporal, uncertainty
 from .store import hash_data, json_text
 from .values import InputError, mapping, record_id, sequence
 
@@ -47,8 +47,10 @@ TOOLS = OrderedDict([
                            {"missing_fraction": 0.7}, "blocked", "°C apparent")),
     ("detector", Operation("Detector recovery", "Capture quality", 1, 1, "polygon", radiometry.bad_detector,
                             {"radius": 2, "minimum": 1.1}, "recovery", "°C apparent")),
-    ("contact", Operation("Contact meter check", "Capture quality", 1, 1, "polygon", radiometry.reference_check,
+    ("contact", Operation("Contact meter check", "Capture quality", 1, 1, "polygon", calibration.calibrated_reference_check,
                           {"expected_c": 17, "tolerance_c": 0.8}, "calibration_patch", "°C")),
+    ("contact-calibration", Operation("Contact group calibration", "Capture quality", 1, 8, "none", calibration.group_calibration,
+                                      {"choice": "span"}, "calibration_patch", "°C")),
     ("registration", Operation("Image registration", "Compare captures", 2, 2, "none", comparison.registration_report,
                                {"model": "translation", "shift_x": 0, "shift_y": 0}, None, "°C")),
     ("difference", Operation("Temperature difference", "Compare captures", 2, 2, "polygon", comparison.paired_difference,

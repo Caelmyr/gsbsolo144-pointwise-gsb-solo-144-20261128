@@ -11,6 +11,17 @@ const labels = {
   minimum_factor:"Minimum winter factor", threshold_c:"Cold depression (°C)", minimum_area:"Minimum pixels",
   drop_c:"Minimum cooling (°C)", persistence:"Required persistence", missing_fraction:"Missing fraction", span_mm:"Section span (mm)",
   background_radius_px:"Background radius (px)", humidity_uncertainty_pct:"Humidity uncertainty (%)",
+  dispersion_limit_c:"Within-patch dispersion limit (°C)", choice:"Calibration priority",
+  reading_c:"Contact reading (°C)", error_c:"Contact reading error (°C)",
+  used_patches:"Used patches", dropped_patches:"Dropped patches", zero_range_c:"Meter zero range (°C)",
+  implied_zero_low_c:"Implied zero low (°C)", implied_zero_high_c:"Implied zero high (°C)",
+  saved_zero_low_c:"Saved zero low (°C)", saved_zero_high_c:"Saved zero high (°C)",
+  passing_zero_low_c:"Passing zero low (°C)", passing_zero_high_c:"Passing zero high (°C)",
+  observed_c:"Observed surface (°C)", contact_reading_c:"Contact reading (°C)",
+  reading_error_c:"Reading error (°C)", scatter_c:"Within-patch spread (°C)", dispersion_ok:"Spread within limit",
+  error_c:"Reading error (°C)", used_samples:"Used samples", calibration_verdict:"Calibration verdict",
+  verdict:"Case verdict", status:"Group status", span_c:"Temperature span (°C)",
+  largest_span_dropped:"Dropped for largest span", smallest_error_dropped:"Dropped for smallest error",
 };
 const palettes = {
   ember:"linear-gradient(90deg,#110921,#511963,#a82d55,#e76632,#fce9a3)",
@@ -253,7 +264,7 @@ async function listSpots() {
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
   const axes = operation() === "emitter" ? ["horizontal","vertical"] : ["rows","columns"];
-  const options = {axis:axes, model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {axis:axes, model:["translation","rigid","affine"], palette:Object.keys(palettes), choice:["span","accuracy"]};
   const entry = options[key] ? make("select") : make("input");
   if (options[key]) entry.append(...options[key].map(value => option(value,value)));
   if (typeof initial === "number") {
@@ -280,6 +291,11 @@ function updateFields() {
   const examples = {
     mosaic: {tiles:[{x:0,y:0},{x:18,y:3}]},
     material: {regions:[{material:"glass",points:[[92,37],[231,37],[231,140],[92,140]]}]},
+    "contact-calibration": {emissivity_options:[0.95,0.93], reflected_options:[16,18], patches:[
+      {label:"A", reading_c:17.2, error_c:0.25, points:[[20,20],[80,20],[80,70],[20,70]]},
+      {label:"B", reading_c:19.4, error_c:0.35, points:[[120,20],[180,20],[180,70],[120,70]]},
+      {label:"C", reading_c:15.1, error_c:0.5, points:[[20,120],[80,120],[80,170],[20,170]]}
+    ]},
   };
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
   const others = state.captures.filter(item => item.id !== state.current?.id);
@@ -306,9 +322,28 @@ function updateFields() {
   } else {
     extra.replaceChildren();
   }
+  if (operation() === "contact") paintCalibrationChoice(extra);
   element("preview").disabled = !state.current;
   element("save").disabled = !state.current;
   element("analysis-result").hidden = true;
+}
+function calibrationOptions(select) {
+  const previous = select.value;
+  const usable = state.results.filter(item => item.operation === "contact-calibration" && item.report?.calibration?.settings?.length && item.report.calibration.status !== "inconsistent");
+  select.replaceChildren(option("", "None — ordinary contact check"), ...usable.map(item => option(item.id, item.title + " · " + item.created_at.substring(0, 10) + " · " + item.report.calibration.status)));
+  if (usable.some(item => item.id === previous)) select.value = previous;
+}
+function paintCalibrationChoice(target) {
+  const label = make("label", "Saved group calibration");
+  const select = make("select");
+  select.id = "calibration-choice";
+  calibrationOptions(select);
+  label.append(select);
+  target.append(label);
+}
+function refreshCalibrationChoice() {
+  const select = element("calibration-choice");
+  if (select) calibrationOptions(select);
 }
 function inputForMeasurement(save) {
   const selected = state.current;
@@ -322,6 +357,12 @@ function inputForMeasurement(save) {
   for (const input of document.querySelectorAll("[data-parameter]")) {
     if (!input.value) continue;
     params[input.dataset.parameter] = input.type === "number" ? Number(input.value) : input.value;
+  }
+  const calibration = element("calibration-choice")?.value;
+  if (calibration) {
+    const saved = state.results.find(item => item.id === calibration);
+    if (!saved?.report?.calibration) throw new Error("Choose a saved contact calibration from this survey.");
+    params.calibration = saved.report.calibration;
   }
   const custom = element("advanced").value.trim();
   if (custom || ["mosaic","material"].includes(operation())) {
@@ -374,6 +415,7 @@ function profileChart(item) {
 }
 function reportData(target, report) {
   const result = [];
+  if (report.verdict_text) result.push(make("p",report.verdict_text));
   if (report.legend) result.push(make("p",report.legend));
   if (report.decision?.reason) result.push(make("p",report.decision.reason));
   if (report.profile) {
@@ -435,6 +477,7 @@ async function listFindings() {
   const data = await fetchJSON(surveyURL("results"));
   state.results = data.results;
   element("result-count").textContent = data.results.length || "";
+  refreshCalibrationChoice();
   paintFindings();
 }
 function paintFindings() {

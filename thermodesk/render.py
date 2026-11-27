@@ -36,6 +36,7 @@ LAYERS = {
     "path": (154, 244, 176), "bridges": (151, 236, 211), "anomaly": (235, 168, 87),
     "calibration_patch": (144, 212, 251), "below_limit": (220, 158, 115), "blocked": (228, 136, 210),
     "cooling": (84, 154, 235), "warming": (234, 112, 89), "source_support": (163, 192, 147),
+    "dropped_patch": (233, 141, 158),
 }
 
 
