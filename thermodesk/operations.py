@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import bridges, calorimetry, comparison, conditions, contours, emitter, mosaic, optical_quality, overlays, patterns, profiles, quality, radiometry, regions, render, stripes, temporal, uncertainty
-from .store import hash_data, json_text
+from .store import BrokenEvidence, hash_data, json_text
 from .values import InputError, mapping, record_id, sequence
 
 
@@ -66,9 +66,12 @@ TOOLS = OrderedDict([
     ("bridge-path", Operation("Continuous cold path", "Envelope", 1, 1, "pair", bridges.trace_between_markers,
                              {"background_radius_px": 7, "threshold_c": 0.45}, "path", "Δ°C")),
     ("cooling", Operation("Cooling history", "Timed survey", 4, 16, "polygon", temporal.cooling_history,
-                         {"minimum_cover": 0.7}, "selection", "°C")),
+                         {"minimum_cover": 0.7, "crossing_c": "", "trace_result": ""}, "selection", "°C")),
     ("leakage", Operation("Cold draft persistence", "Timed survey", 3, 16, "polygon", temporal.dynamic_leakage,
                          {"drop_c": 1, "persistence": 0.7}, "anomaly", "ratio")),
+    ("drift", Operation("Cold trace tracking", "Timed survey", 3, 15, "polygon", temporal.cold_trace,
+                        {"drop_c": 1, "reference_radius": 12, "max_speed_mm_min": 60, "minimum_pixels": 4,
+                         "candidate": 0}, "anomaly", "Δ°C")),
     ("warming", Operation("Change rate", "Timed survey", 2, 16, "polygon", temporal.pulse_change,
                          {"minimum_c": 0.6}, "warming", "°C/min")),
     ("heat-exchange", Operation("Indoor surface exchange", "Envelope", 1, 1, "polygon", calorimetry.exchange_estimate,
@@ -114,6 +117,27 @@ def known_operation(name):
     return TOOLS[name]
 
 
+def _trace_regions(store, workspace_id, handles, frames, options):
+    reference = options.get("trace_result")
+    if reference in (None, ""):
+        return None
+    handle = store.find_result(record_id(reference, "result"))
+    if handle.workspace_id != workspace_id:
+        raise InputError("The saved cold trace belongs to a different survey.")
+    if handle.operation != "drift":
+        raise InputError("The referenced finding is not a saved cold trace.")
+    if set(handle.captures) != {item.id for item in handles}:
+        raise InputError("Reopening a cold trace requires the same captures the trace was saved with.")
+    planes = store.load_result_arrays(handle)
+    regions = []
+    for index in range(len(frames)):
+        plane = planes.get(f"trace_{index}")
+        if plane is None or plane.shape != frames[0].shape:
+            raise BrokenEvidence("The saved cold trace planes do not match these captures.")
+        regions.append(np.asarray(plane, dtype=bool))
+    return regions
+
+
 def compute(store, workspace_id, operation, capture_ids, parameters):
     tool = known_operation(operation)
     frame_ids = [
@@ -127,7 +151,10 @@ def compute(store, workspace_id, operation, capture_ids, parameters):
     options = dict(tool.defaults)
     options.update(mapping(parameters, "Measurement parameters"))
     if tool.maximum > 2:
-        report, arrays = tool.handler(frames, options)
+        if operation == "cooling":
+            report, arrays = tool.handler(frames, options, _trace_regions(store, workspace_id, handles, frames, options))
+        else:
+            report, arrays = tool.handler(frames, options)
     else:
         report, arrays = tool.handler(*frames, options)
     if np.asarray(arrays["main"]).shape != frames[0].shape:

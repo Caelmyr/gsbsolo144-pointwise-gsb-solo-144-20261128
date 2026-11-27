@@ -11,6 +11,9 @@ const labels = {
   minimum_factor:"Minimum winter factor", threshold_c:"Cold depression (°C)", minimum_area:"Minimum pixels",
   drop_c:"Minimum cooling (°C)", persistence:"Required persistence", missing_fraction:"Missing fraction", span_mm:"Section span (mm)",
   background_radius_px:"Background radius (px)", humidity_uncertainty_pct:"Humidity uncertainty (%)",
+  reference_radius:"Local reference radius (px)", max_speed_mm_min:"Max trace speed (mm/min)",
+  minimum_pixels:"Minimum cold region (px)", candidate:"Trace candidate (0 = ask)",
+  crossing_c:"Crossing temperature (°C)", trace_result:"Saved cold trace",
 };
 const palettes = {
   ember:"linear-gradient(90deg,#110921,#511963,#a82d55,#e76632,#fce9a3)",
@@ -89,6 +92,7 @@ async function loadSurvey(id, selected) {
   state.current = null;
   state.active = null;
   state.spots = [];
+  state.results = [];
   element("survey-select").value = id;
   element("survey-title").textContent = data.workspace.title;
   element("survey-location").textContent = data.workspace.location || "Local survey";
@@ -254,11 +258,19 @@ function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
   const axes = operation() === "emitter" ? ["horizontal","vertical"] : ["rows","columns"];
   const options = {axis:axes, model:["translation","rigid","affine"], palette:Object.keys(palettes)};
-  const entry = options[key] ? make("select") : make("input");
-  if (options[key]) entry.append(...options[key].map(value => option(value,value)));
-  if (typeof initial === "number") {
-    entry.type = "number";
-    entry.step = "any";
+  let entry;
+  if (key === "trace_result") {
+    entry = make("select");
+    entry.append(...traceOptions());
+  } else if (options[key]) {
+    entry = make("select");
+    entry.append(...options[key].map(value => option(value,value)));
+  } else {
+    entry = make("input");
+    if (typeof initial === "number" || key === "crossing_c") {
+      entry.type = "number";
+      entry.step = "any";
+    }
   }
   entry.value = initial;
   entry.dataset.parameter = key;
@@ -347,8 +359,9 @@ function metrics(target, statistics) {
   }
   target.replaceChildren(stats);
 }
-function profileChart(item) {
-  const values = item.surface_c;
+function profileChart(report) {
+  const item = report.profile;
+  const values = item && item.surface_c;
   if (!Array.isArray(values)) return null;
   const finite = values.filter(x => x !== null);
   if (!finite.length) return null;
@@ -356,28 +369,54 @@ function profileChart(item) {
   canvas.width = 360;
   canvas.height = 120;
   const draw = canvas.getContext("2d");
-  const min = Math.min(...finite), max = Math.max(...finite);
+  const times = Array.isArray(item.minutes) && item.minutes.length === values.length ? item.minutes : values.map((_,index) => index);
+  const threshold = report.threshold;
+  const marked = typeof threshold?.crossing_c === "number" ? [threshold.crossing_c] : [];
+  const min = Math.min(...finite, ...marked), max = Math.max(...finite, ...marked);
+  const t0 = Math.min(...times), t1 = Math.max(...times);
+  const xFor = t => 8 + (t - t0) / Math.max(1e-9, t1 - t0) * 344;
+  const yFor = v => 109 - (v - min) / Math.max(0.01,max - min) * 98;
+  if (Array.isArray(threshold?.unconfirmed)) {
+    draw.fillStyle = "rgba(235,112,89,0.22)";
+    for (const span of threshold.unconfirmed)
+      draw.fillRect(xFor(span.start_min), 6, Math.max(2, xFor(span.end_min) - xFor(span.start_min)), 108);
+  }
+  if (typeof threshold?.bracket_start_min === "number") {
+    draw.fillStyle = "rgba(140,220,160,0.22)";
+    draw.fillRect(xFor(threshold.bracket_start_min), 6, Math.max(2, xFor(threshold.bracket_end_min) - xFor(threshold.bracket_start_min)), 108);
+  }
   draw.strokeStyle = "#a9e5ae";
   draw.lineWidth = 1.7;
   draw.beginPath();
   let pen = false;
   for (const [index,value] of values.entries()) {
     if (value === null) {pen = false; continue;}
-    const x = 8 + index / Math.max(1, values.length - 1) * 344;
-    const y = 109 - (value - min) / Math.max(0.01,max - min) * 98;
+    const x = xFor(times[index]);
+    const y = yFor(value);
     if (!pen) draw.moveTo(x,y);
     else draw.lineTo(x,y);
     pen = true;
   }
   draw.stroke();
+  if (marked.length) {
+    draw.strokeStyle = "#eec36a";
+    draw.lineWidth = 1;
+    draw.setLineDash([4,3]);
+    draw.beginPath();
+    draw.moveTo(8, yFor(threshold.crossing_c));
+    draw.lineTo(352, yFor(threshold.crossing_c));
+    draw.stroke();
+    draw.setLineDash([]);
+  }
   return canvas;
 }
 function reportData(target, report) {
   const result = [];
   if (report.legend) result.push(make("p",report.legend));
   if (report.decision?.reason) result.push(make("p",report.decision.reason));
+  if (report.threshold?.note) result.push(make("p",report.threshold.note));
   if (report.profile) {
-    const profile = profileChart(report.profile);
+    const profile = profileChart(report);
     if (profile) result.push(profile);
   }
   for (const [key, rows] of Object.entries(report)) {
@@ -436,6 +475,19 @@ async function listFindings() {
   state.results = data.results;
   element("result-count").textContent = data.results.length || "";
   paintFindings();
+  refreshTraceOptions();
+}
+function traceOptions() {
+  return [option("", "Fixed region (no saved trace)"),
+    ...state.results.filter(result => result.operation === "drift")
+      .map(item => option(item.id, item.title + " · " + longDate(item.created_at)))];
+}
+function refreshTraceOptions() {
+  const entry = document.querySelector('[data-parameter="trace_result"]');
+  if (!entry) return;
+  const current = entry.value;
+  entry.replaceChildren(...traceOptions());
+  entry.value = current;
 }
 function paintFindings() {
   const choices = state.results.map(item => {

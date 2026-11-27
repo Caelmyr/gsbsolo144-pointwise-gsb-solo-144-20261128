@@ -65,6 +65,20 @@ def choose_results(store, workspace, result_ids):
     return chosen
 
 
+def with_trace_dependencies(store, workspace, results):
+    chosen = {result.id: result for result in results}
+    for result in list(chosen.values()):
+        reference = result.params.get("trace_result") if result.operation == "cooling" else None
+        if reference and reference not in chosen:
+            handle = store.find_result(record_id(reference, "result"))
+            if handle.workspace_id != workspace["id"]:
+                raise InputError("A saved cold trace referenced by the selection belongs to another survey.")
+            chosen[reference] = handle
+    if len(chosen) > 24:
+        raise InputError("The selection and its referenced cold traces exceed one export bundle.")
+    return list(chosen.values())
+
+
 def _write_manifest(writer, files, captured, records, survey):
     listing = [{"path": name, "sha256": hash_data(data), "size": len(data)} for name, data in files.items()]
     payload = {
@@ -81,7 +95,7 @@ def _write_manifest(writer, files, captured, records, survey):
 
 
 def create_exchange(store, workspace, selected, include_frames):
-    results = choose_results(store, workspace, selected)
+    results = with_trace_dependencies(store, workspace, choose_results(store, workspace, selected))
     captured = {}
     records = []
     files = {"survey.json": metadata_blob(workspace)}

@@ -30,7 +30,7 @@ If network access is unavailable, place matching Python 3.11 wheels under .wheel
 | Capture quality | Inspect detector stripes, missing lines and isolated faults, check contact thermometry, qualify an IR window, and compare resolution, focus, calibration and false color. |
 | Compare captures | Compare aligned surface temperatures or outline the warp, overlay visible edges and measured temperature, or inspect positioned facade tile overlaps. |
 | Envelope | Measure condensation margin and winter surface factor, trace cold bridges, locate hot or cold components, estimate indoor exchange, and test uneven heater zones. |
-| Timed survey | Compare supported capture series, look for persistent local cooling, and fit a temperature decay using the original timestamps. |
+| Timed survey | Compare supported capture series, look for persistent local cooling, chain a moving cold trace through timed captures, and fit a temperature decay using the original timestamps. |
 
 Uploads use single-channel unsigned 16-bit PNG or TIFF, a chosen conversion scale and offset, and optionally a same-grid support mask and visible image. Values of zero or 65535 are treated as missing/saturated. The calibrated range and projection assumptions must reflect the camera's real configuration. A single image is capped at 750,000 detector pixels (maximum dimension 1,024); fitting, archive and export operations have narrower checks where applicable.
 
