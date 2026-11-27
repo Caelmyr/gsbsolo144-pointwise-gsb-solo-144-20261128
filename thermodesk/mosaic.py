@@ -18,6 +18,21 @@ class Tile:
     confidence: float
 
 
+@dataclass(frozen=True)
+class Assembly:
+    low_x: int
+    low_y: int
+    extent: tuple
+    series: np.ndarray
+    weights: np.ndarray
+    combined: np.ndarray
+    fully_valid: np.ndarray
+    dominant: np.ndarray
+    inconsistent: np.ndarray
+    contributors: np.ndarray
+    disagreement: np.ndarray
+
+
 def tile_set(frames, parameters):
     if not 2 <= len(frames) <= 12:
         raise InputError("The facade layout needs two to twelve capture tiles.")
@@ -99,8 +114,7 @@ def _support_diagnostics(valid, patches, rejected):
     }
 
 
-def assemble_wall(frames, params):
-    tiles = tile_set(frames, params)
+def assembled_surface(tiles, params):
     low_x, low_y, extent = wall_extent(tiles)
     sampling = value_range(params.get("min_support", 0.98), "Required tile support", 0.5, 1)
     feather = value_range(params.get("feather_px", 10), "Feathering distance", 2, 90)
@@ -142,6 +156,20 @@ def assemble_wall(frames, params):
         )
         combined = np.where(inconsistent, best, blended)
     fully_valid = np.isfinite(combined)
+    return Assembly(low_x, low_y, extent, series, weights, combined, fully_valid, best_source, inconsistent, count, disagreement)
+
+
+def assemble_wall(frames, params):
+    tiles = tile_set(frames, params)
+    assembly = assembled_surface(tiles, params)
+    low_x, low_y, extent = assembly.low_x, assembly.low_y, assembly.extent
+    series = assembly.series
+    combined = assembly.combined
+    fully_valid = assembly.fully_valid
+    inconsistent = assembly.inconsistent
+    count = assembly.contributors
+    disagreement = assembly.disagreement
+    best_source = assembly.dominant
     anchor = frames[0].shape
     slice_for_anchor = lambda array: _cut_anchor(array, low_x, low_y, anchor)
     report = {

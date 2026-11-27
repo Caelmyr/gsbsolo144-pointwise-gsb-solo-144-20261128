@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import bridges, calorimetry, comparison, conditions, contours, emitter, mosaic, optical_quality, overlays, patterns, profiles, quality, radiometry, regions, render, stripes, temporal, uncertainty
+from . import bridges, calorimetry, comparison, conditions, contours, emitter, mosaic, optical_quality, overlays, patterns, profiles, quality, radiometry, regions, render, seams, sites, stripes, temporal, uncertainty
 from .store import hash_data, json_text
 from .values import InputError, mapping, record_id, sequence
 
@@ -85,6 +85,11 @@ TOOLS = OrderedDict([
                              {"offset_c": 1.9, "background_px": 14}, "warm", "Δ°C")),
     ("mosaic", Operation("Stitched wall layout", "Compare captures", 2, 12, "none", mosaic.assemble_wall,
                           {"feather_px": 10, "max_conflict_c": 2}, "uncertain", "°C")),
+    ("overlap-sites", Operation("Overlap reading sites", "Compare captures", 2, 2, "none", sites.reading_sites,
+                                 {"shift_x": 0, "shift_y": 0, "strategy": "maximize"}, "clear", "°C")),
+    ("seam-contours", Operation("Seam contour recheck", "Compare captures", 2, 2, "none", seams.seam_contours,
+                                 {"shift_x": 0, "shift_y": 0, "level_c": 16, "window_px": 12,
+                                  "crossing_tolerance_px": 1, "minimum_length": 8}, "path", "°C")),
     ("flatness", Operation("Flat target consistency", "Capture quality", 1, 1, "polygon", quality.flatness_grid,
                             {"cell_px": 24, "max_deviation_c": 0.35}, "uncertain", "Δ°C")),
     ("focus", Operation("Thermal focus field", "Capture quality", 1, 1, "polygon", quality.focus_grid,

@@ -11,6 +11,8 @@ const labels = {
   minimum_factor:"Minimum winter factor", threshold_c:"Cold depression (°C)", minimum_area:"Minimum pixels",
   drop_c:"Minimum cooling (°C)", persistence:"Required persistence", missing_fraction:"Missing fraction", span_mm:"Section span (mm)",
   background_radius_px:"Background radius (px)", humidity_uncertainty_pct:"Humidity uncertainty (%)",
+  strategy:"Source strategy", level_c:"Contour temperature (°C)", window_px:"Crossing window (px)",
+  crossing_tolerance_px:"Crossing tolerance (px)",
 };
 const palettes = {
   ember:"linear-gradient(90deg,#110921,#511963,#a82d55,#e76632,#fce9a3)",
@@ -253,7 +255,7 @@ async function listSpots() {
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
   const axes = operation() === "emitter" ? ["horizontal","vertical"] : ["rows","columns"];
-  const options = {axis:axes, model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {axis:axes, model:["translation","rigid","affine"], palette:Object.keys(palettes), strategy:["maximize","critical_first"]};
   const entry = options[key] ? make("select") : make("input");
   if (options[key]) entry.append(...options[key].map(value => option(value,value)));
   if (typeof initial === "number") {
@@ -280,6 +282,11 @@ function updateFields() {
   const examples = {
     mosaic: {tiles:[{x:0,y:0},{x:18,y:3}]},
     material: {regions:[{material:"glass",points:[[92,37],[231,37],[231,140],[92,140]]}]},
+    "overlap-sites": {sites:[
+      {name:"Lintel west",points:[[60,40],[110,40],[110,52],[60,52]],critical:true},
+      {name:"Lintel east",points:[[112,40],[150,40],[150,52],[112,52]]},
+      {name:"Vertical seal",points:[[100,54],[112,54],[112,120],[100,120]]}
+    ]},
   };
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
   const others = state.captures.filter(item => item.id !== state.current?.id);
