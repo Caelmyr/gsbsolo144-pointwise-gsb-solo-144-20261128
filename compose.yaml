@@ -1,0 +1,16 @@
+name: thermodesk-147
+
+services:
+  workbench:
+    build: .
+    image: thermodesk-envelope:147
+    init: true
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${THERMODESK_PORT:-8177}:8080"
+    environment:
+      THERMODESK_DATA: /data
+    volumes:
+      - evidence:/data
+volumes:
+  evidence:
