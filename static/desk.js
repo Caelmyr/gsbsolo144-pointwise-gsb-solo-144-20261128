@@ -1,9 +1,9 @@
 "use strict";
 
 const element = id => document.getElementById(id);
-const state = { workspaces: [], captures: [], survey: null, current: null, spots: [], tools: {}, points: [], pixel: null, results: [], active: null, tab: "measure", batch: null };
+const state = { workspaces: [], captures: [], survey: null, current: null, spots: [], tools: {}, points: [], pixel: null, results: [], active: null, tab: "measure", batch: null, lastRegistration: null };
 const labels = {
-  minimum_cover:"Required coverage", cold_c:"Cold threshold (°C)", warm_c:"Warm threshold (°C)",
+  minimum_cover:"Required wall coverage", cold_c:"Cold threshold (°C)", warm_c:"Warm threshold (°C)",
   pitch_mm:"Spacing (mm)", half_width_mm:"Half-width (mm)", support_limit:"Required support",
   margin_mm:"Margin (mm)", radius:"Neighbourhood radius", minimum:"Minimum detector jump",
   minimum_c:"Temperature threshold (°C)", expected_c:"Contact temperature (°C)", tolerance_c:"Tolerance (°C)",
@@ -11,6 +11,8 @@ const labels = {
   minimum_factor:"Minimum winter factor", threshold_c:"Cold depression (°C)", minimum_area:"Minimum pixels",
   drop_c:"Minimum cooling (°C)", persistence:"Required persistence", missing_fraction:"Missing fraction", span_mm:"Section span (mm)",
   background_radius_px:"Background radius (px)", humidity_uncertainty_pct:"Humidity uncertainty (%)",
+  shift_steps:"Tried whole-pixel shifts (px)", marker_tolerance_px:"Marker tolerance (px)",
+  delta_c:"Re-shoot difference threshold (°C)",
 };
 const palettes = {
   ember:"linear-gradient(90deg,#110921,#511963,#a82d55,#e76632,#fce9a3)",
@@ -256,7 +258,10 @@ function configureField(key, initial) {
   const options = {axis:axes, model:["translation","rigid","affine"], palette:Object.keys(palettes)};
   const entry = options[key] ? make("select") : make("input");
   if (options[key]) entry.append(...options[key].map(value => option(value,value)));
-  if (typeof initial === "number") {
+  if (key === "shift_steps") {
+    entry.type = "text";
+    entry.placeholder = "-2,-1,0,1,2";
+  } else if (typeof initial === "number") {
     entry.type = "number";
     entry.step = "any";
   }
@@ -269,7 +274,9 @@ function updateFields() {
   const tool = op();
   if (!tool) return;
   const instructions = {
-    polygon:"Click three or more vertices to draw a measurement area. No marks selects the full frame.",
+    polygon: operation() === "registration"
+      ? "Click vertices to circle the wall section to check; it must keep its common measured coverage. Add markers and re-shoot points in Additional parameters."
+      : "Click three or more vertices to draw a measurement area. No marks selects the full frame.",
     line:"Click along the trace to add vertices. No marks uses the suggested line.",
     pair:"Click the two required locations on the image.",
     none:"Click a pixel for a temperature reading.",
@@ -280,6 +287,13 @@ function updateFields() {
   const examples = {
     mosaic: {tiles:[{x:0,y:0},{x:18,y:3}]},
     material: {regions:[{material:"glass",points:[[92,37],[231,37],[231,140],[92,140]]}]},
+    registration: {
+      markers:[
+        {reference:[120,60], secondary_candidates:[[119,60],[120,60]]},
+        {reference:[205,140], secondary_candidates:[[204,140],[205,140]]},
+      ],
+      check_points:[{title:"Saved spot A", x:150, y:90, radius:3}],
+    },
   };
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
   const others = state.captures.filter(item => item.id !== state.current?.id);
@@ -309,6 +323,12 @@ function updateFields() {
   element("preview").disabled = !state.current;
   element("save").disabled = !state.current;
   element("analysis-result").hidden = true;
+  const isRegistration = operation() === "registration";
+  element("registration-choices").hidden = !isRegistration;
+  element("spot-check-tools").hidden = !isRegistration;
+  state.lastRegistration = null;
+  element("primary-shift").replaceChildren();
+  element("registration-choice-note").textContent = "";
 }
 function inputForMeasurement(save) {
   const selected = state.current;
@@ -321,10 +341,16 @@ function inputForMeasurement(save) {
   const params = {};
   for (const input of document.querySelectorAll("[data-parameter]")) {
     if (!input.value) continue;
-    params[input.dataset.parameter] = input.type === "number" ? Number(input.value) : input.value;
+    if (input.dataset.parameter === "shift_steps") {
+      const steps = input.value.split(",").map(item => Number(item.trim())).filter(item => Number.isInteger(item));
+      // Only an explicit non-empty list engages discrete mode; blank keeps the legacy shift fields.
+      if (steps.length) params.shift_steps = steps;
+    } else {
+      params[input.dataset.parameter] = input.type === "number" ? Number(input.value) : input.value;
+    }
   }
   const custom = element("advanced").value.trim();
-  if (custom || ["mosaic","material"].includes(operation())) {
+  if (custom || ["mosaic","material","registration"].includes(operation())) {
     const advanced = JSON.parse(custom || element("advanced").placeholder);
     if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error("Advanced parameters must be a JSON object.");
     Object.assign(params, advanced);
@@ -335,6 +361,12 @@ function inputForMeasurement(save) {
     if (tool.drawing === "polygon" && state.points.length < 3) throw new Error("Mark at least three polygon vertices.");
     if (tool.drawing === "pair") params.markers = state.points;
     else if (tool.drawing !== "none") params.points = state.points;
+  } else if (operation() === "registration" && params.shift_steps) {
+    throw new Error("Circle the wall section to check before running the discrete registration.");
+  }
+  const chosenPrimary = element("primary-shift");
+  if (operation() === "registration" && chosenPrimary && chosenPrimary.value !== "") {
+    params.primary_shift = Number(chosenPrimary.value);
   }
   return { operation:operation(), captures, params, save };
 }
@@ -376,6 +408,8 @@ function reportData(target, report) {
   const result = [];
   if (report.legend) result.push(make("p",report.legend));
   if (report.decision?.reason) result.push(make("p",report.decision.reason));
+  const retake = retakeSummary(report.retake_conclusions);
+  if (retake) result.push(retake);
   if (report.profile) {
     const profile = profileChart(report.profile);
     if (profile) result.push(profile);
@@ -411,6 +445,12 @@ async function measure(save) {
     element("analysis-result").hidden = false;
     element("analysis-title").textContent = report.title;
     metrics(element("analysis-stats"), report.statistics);
+    if (body.operation === "registration" && report.shift_options) {
+      presentRegistrationChoices(report);
+    } else {
+      element("registration-choices").hidden = true;
+      element("spot-check-tools").hidden = operation() !== "registration";
+    }
     reportData(element("analysis-details"), report);
     notice(save ? "Finding saved." : "Measurement complete.");
     if (save) {
@@ -421,6 +461,43 @@ async function measure(save) {
   } finally {
     element("save").disabled = element("preview").disabled = !state.current;
   }
+}
+function presentRegistrationChoices(report) {
+  state.lastRegistration = report;
+  const picker = element("primary-shift");
+  const current = picker.value === "" ? String(report.statistics.primary_shift_px) : picker.value;
+  picker.replaceChildren(...report.shift_options.map(item => {
+    const text = item.shift_x + " px · fit " + item.marker_rms_px + " px RMS · wall " +
+      Math.round(item.coverage * 100) + "%";
+    const choice = option(String(item.shift_x), text);
+    choice.title = item.tradeoff;
+    return choice;
+  }));
+  if ([...picker.options].some(item => item.value === current)) picker.value = current;
+  element("registration-choices").hidden = false;
+  const bestFit = report.statistics.best_marker_rms_px;
+  const bestCover = Math.round(report.statistics.best_coverage * 100);
+  element("registration-choice-note").textContent =
+    "All retained shifts still satisfy marker pairing and wall coverage. " +
+    "Tighter alignment loses wall samples and fuller wall coverage loses fit precision; each option lists what it gives up. Best fit " +
+    bestFit + " px RMS, best coverage " + bestCover + "%.";
+}
+function retakeSummary(conclusions) {
+  if (!Array.isArray(conclusions) || !conclusions.length) return null;
+  const block = make("div", undefined, "retake-block");
+  block.append(make("h3", "Re-shoot spot conclusions"));
+  for (const item of conclusions) {
+    const card = make("div", undefined, "retake-item " + (item.conclusion === "undetermined" ? "undetermined" : "settled"));
+    const heading = make("strong", item.label + " · " + item.conclusion.replaceAll("_", " "));
+    card.append(heading, make("p", item.reason));
+    if (item.readings?.length) {
+      const rows = item.readings.map(reading => make("small",
+        reading.shift_x + " px → " + (reading.sample_pixels ? reading.second_median_c + " °C (Δ " + reading.difference_c + " °C, " + reading.verdict + ")" : "missing sample")));
+      card.append(...rows);
+    }
+    block.append(card);
+  }
+  return block;
 }
 function showTab(key) {
   state.tab = key;
@@ -526,6 +603,30 @@ on("view-style","change",() => paintView().catch(err));
 on("palette","change",() => paintView().catch(err));
 on("result-layer","change",updateEvidenceLinks);
 on("table-choice","change",updateEvidenceLinks);
+on("primary-shift","change",() => {
+  const report = state.lastRegistration;
+  if (!report) return;
+  const wanted = Number(element("primary-shift").value);
+  if (wanted === report.statistics.primary_shift_px) return;
+  measure(false).catch(err);
+});
+click("use-saved-spots",() => {
+  if (!state.spots.length) throw new Error("Save at least one spot reading on the first capture first.");
+  const box = element("advanced");
+  let advanced = {};
+  if (box.value.trim()) {
+    advanced = JSON.parse(box.value);
+    if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error("Advanced parameters must be a JSON object.");
+  }
+  advanced.check_points = state.spots.map(spot => ({
+    title: spot.title,
+    x: spot.x,
+    y: spot.y,
+    radius: spot.observed.aperture_radius,
+  }));
+  box.value = JSON.stringify(advanced, null, 2);
+  notice("Saved spots and their reading radii are now the re-shoot check points.");
+});
 click("clear-marks",resetMarks);
 click("open-demo",async () => {
   notice("Opening training survey…");

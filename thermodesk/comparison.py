@@ -6,6 +6,7 @@ from itertools import combinations
 import numpy as np
 
 from .radiometry import robust_location, surface_from_frame
+from .retakes import discrete_registration, uses_discrete_shifts
 from .spatial import apply_transform, image_points, polygon_area, read_polygon, warp
 from .values import InputError, mapping, rounded, sequence, value_range
 
@@ -157,6 +158,8 @@ def _corners(shape):
 
 
 def registration_report(reference, moving, params):
+    if uses_discrete_shifts(params):
+        return discrete_registration(reference, moving, params)
     matrix, registration = fit_registration(reference, moving, params)
     temp0, valid0 = surface_from_frame(reference)
     temp1, valid1 = surface_from_frame(moving)
@@ -180,8 +183,29 @@ def registration_report(reference, moving, params):
     }, {"main": reprojected, "support": valid_overlay, "reference": temp0, "weights": weight}
 
 
+def _discrete_primary(params):
+    """Return the chosen whole-pixel translation when a discrete run is reused."""
+    if not (isinstance(params, dict) and params.get("shift_options") is not None):
+        return None
+    primary = params.get("primary_shift")
+    if primary is None:
+        raise InputError("Reuse a saved discrete registration to obtain its first-screen shift.")
+    primary = int(primary)
+    for option in params["shift_options"]:
+        if option.get("shift_x") == primary:
+            matrix = np.eye(3)
+            matrix[0, 2] = float(primary)
+            return matrix
+    raise InputError("The first-screen shift is not among the retained usable shifts.")
+
+
 def paired_difference(reference, moving, params):
-    matrix, registration = fit_registration(reference, moving, params)
+    discrete_matrix = _discrete_primary(params)
+    if discrete_matrix is not None:
+        matrix = discrete_matrix
+        registration = {"inliers": None, "rms_px": None, "markers": []}
+    else:
+        matrix, registration = fit_registration(reference, moving, params)
     bounds, selected = read_polygon(params.get("points"), reference.shape)
     sample0, valid0 = surface_from_frame(reference)
     sample1, valid1 = surface_from_frame(moving)
@@ -225,7 +249,12 @@ def paired_difference(reference, moving, params):
 
 
 def overlay_payload(reference, moving, params):
-    transform, info = fit_registration(reference, moving, params)
+    discrete_matrix = _discrete_primary(params)
+    if discrete_matrix is not None:
+        transform = discrete_matrix
+        info = {"markers": []}
+    else:
+        transform, info = fit_registration(reference, moving, params)
     primary, primary_valid = surface_from_frame(reference)
     temp, temp_valid = surface_from_frame(moving)
     registered, _ = warp(temp, temp_valid, transform, reference.shape)

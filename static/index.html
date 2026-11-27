@@ -114,6 +114,13 @@
       <select id="operation" aria-label="Measurement operation"></select>
       <div id="other-captures" class="field"></div>
       <div id="parameter-fields"></div>
+      <div id="registration-choices" class="field" hidden>
+        <label>First-screen overlay shift (px)<select id="primary-shift"></select></label>
+        <p id="registration-choice-note"></p>
+      </div>
+      <div id="spot-check-tools" class="field" hidden>
+        <button id="use-saved-spots" type="button">Use saved spots as re-shoot checks</button>
+      </div>
       <details><summary>Additional parameters</summary><label>Advanced options (JSON)<textarea id="advanced" rows="4" placeholder="{}"></textarea></label></details>
       <div class="tool-actions"><button id="preview" disabled>Preview</button><button id="save" class="primary" disabled>Save finding</button></div>
       <p id="notice" aria-live="polite"></p>
